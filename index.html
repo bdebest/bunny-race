@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eggs'traordinary Bunny Race</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;700;900&display=swap');
+        
+        body { margin: 0; padding: 0; font-family: 'Inter', sans-serif; overflow: hidden; background: #87CEEB; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+        }
+
+        /* Standardized Action Buttons in Bottom Right */
+        .action-container {
+            position: absolute; bottom: 40px; right: 40px;
+            pointer-events: auto;
+            z-index: 20;
+        }
+
+        #countdown-display {
+            font-size: 14rem; font-weight: 900; color: white;
+            -webkit-text-stroke: 6px black;
+            text-shadow: 0 20px 60px rgba(0,0,0,0.6); 
+            opacity: 0;
+            transform: translate(-50%, -50%) scale(0.3);
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: absolute; top: 50%; left: 50%;
+        }
+
+        #countdown-display.active {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        .minimal-btn {
+            padding: 22px 60px; font-size: 1.2rem; cursor: pointer;
+            background: #000; color: white; border: none;
+            border-radius: 20px; transition: all 0.4s cubic-bezier(0.165, 0.84, 0.44, 1);
+            font-weight: 900; text-transform: uppercase; letter-spacing: 3px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+
+        .minimal-btn:hover { background: #333; transform: translateY(-8px); box-shadow: 0 20px 40px rgba(0,0,0,0.4); }
+
+        #winner-banner {
+            position: absolute; top: 40px; left: 50%; transform: translateX(-50%);
+            background: white; padding: 15px 50px; border-radius: 100px;
+            border: 4px solid black; box-shadow: 0 15px 40px rgba(0,0,0,0.2);
+            display: none; pointer-events: none;
+        }
+
+        #winner-banner h1 { margin: 0; font-size: 2.2rem; color: black; white-space: nowrap; }
+
+        .showcase-label {
+            position: absolute; bottom: 40px; left: 40px;
+            color: black; background: white; padding: 20px 40px; border-radius: 20px;
+            font-size: 2rem; font-weight: 900; box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            text-transform: uppercase; letter-spacing: 2px; border: 4px solid black;
+            opacity: 0; transition: opacity 0.5s, transform 0.5s;
+        }
+        
+        .showcase-label.visible { opacity: 1; transform: translateY(-10px); }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="countdown-display"></div>
+        <div id="showcase-name" class="showcase-label">BUNNY NAME</div>
+        
+        <div id="winner-banner">
+            <h1 id="winner-text">CORAL WINS!</h1>
+        </div>
+
+        <div id="start-menu" class="action-container">
+            <button class="minimal-btn" onclick="startCountdown()">Begin Race</button>
+        </div>
+
+        <div id="end-menu" class="action-container" style="display: none;">
+            <button class="minimal-btn" onclick="resetRace()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, clock;
+        let bunnies = [];
+        let raceActive = false;
+        let isShowcase = true;
+        let finishLine = 250; 
+        let winners = [];
+        let podiumGroup;
+        let countdownTimer = null;
+        let showcaseIndex = 0;
+        let lastShowcaseTime = 0;
+        let podiumCreated = false;
+        
+        const COLORS = [0xff7675, 0x55efc4, 0x74b9ff, 0xfdcb6e, 0xa29bfe, 0xff9ff3];
+        const COLOR_NAMES = ['Coral', 'Mint', 'Sky', 'Gold', 'Lavender', 'Pink'];
+        
+        let cameraMode = 'showcase'; 
+        let lastCameraChange = 0;
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 100, 600);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+
+            const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+            sun.position.set(100, 200, 100);
+            sun.castShadow = true;
+            sun.shadow.camera.left = -250;
+            sun.shadow.camera.right = 250;
+            sun.shadow.camera.top = 250;
+            sun.shadow.camera.bottom = -250;
+            sun.shadow.mapSize.width = 2048;
+            sun.shadow.mapSize.height = 2048;
+            scene.add(sun);
+
+            createEnvironment();
+            createBunnies();
+
+            clock = new THREE.Clock();
+            window.addEventListener('resize', onWindowResize, false);
+            animate();
+        }
+
+        function createEnvironment() {
+            const grassGeo = new THREE.PlaneGeometry(5000, 5000);
+            const grassMat = new THREE.MeshPhongMaterial({ color: 0x7cfc00 });
+            const grass = new THREE.Mesh(grassGeo, grassMat);
+            grass.rotation.x = -Math.PI / 2;
+            grass.receiveShadow = true;
+            grass.position.y = -0.1; 
+            scene.add(grass);
+
+            const trackGeo = new THREE.PlaneGeometry(60, 650);
+            const trackMat = new THREE.MeshPhongMaterial({ color: 0xffffff });
+            const track = new THREE.Mesh(trackGeo, trackMat);
+            track.rotation.x = -Math.PI / 2;
+            track.position.y = 0.01; 
+            track.position.z = 175;
+            track.receiveShadow = true;
+            scene.add(track);
+
+            scene.add(createLine(0x222222, 60, 0));
+            scene.add(createLine(0xffcc00, 60, finishLine));
+        }
+
+        function createLine(color, width, z) {
+            const geo = new THREE.PlaneGeometry(width, 8);
+            const mat = new THREE.MeshPhongMaterial({ color: color });
+            const line = new THREE.Mesh(geo, mat);
+            line.rotation.x = -Math.PI / 2;
+            line.position.set(0, 0.05, z);
+            return line;
+        }
+
+        function createBunnies() {
+            for (let i = 0; i < 6; i++) {
+                const group = new THREE.Group();
+                const mat = new THREE.MeshPhongMaterial({ color: COLORS[i] });
+                
+                const body = new THREE.Mesh(new THREE.SphereGeometry(1.2, 24, 24), mat);
+                body.scale.set(1, 0.85, 1.4);
+                body.position.y = 1.2;
+                body.castShadow = true;
+                group.add(body);
+
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.8, 24, 24), mat);
+                head.position.set(0, 1.9, 1.2);
+                group.add(head);
+
+                const earGeo = new THREE.CylinderGeometry(0.18, 0.12, 1.5, 16);
+                const earL = new THREE.Mesh(earGeo, mat);
+                earL.position.set(0.3, 3.0, 1.1);
+                earL.rotation.z = 0.1;
+                group.add(earL);
+
+                const earR = new THREE.Mesh(earGeo, mat);
+                earR.position.set(-0.3, 3.0, 1.1);
+                earR.rotation.z = -0.1;
+                group.add(earR);
+
+                const tail = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 16), new THREE.MeshPhongMaterial({color: 0xffffff}));
+                tail.position.set(0, 1.0, -1.6);
+                group.add(tail);
+
+                group.position.set(-15 + (i * 6), 0, 0);
+                scene.add(group);
+
+                bunnies.push({
+                    mesh: group,
+                    color: COLOR_NAMES[i],
+                    progress: 0,
+                    hopTime: Math.random() * Math.PI,
+                    speedBase: 0.38 + (Math.random() * 0.1),
+                    burst: 0,
+                    isFinished: false
+                });
+            }
+        }
+
+        function startCountdown() {
+            document.getElementById('start-menu').style.display = 'none';
+            document.getElementById('showcase-name').classList.remove('visible');
+            isShowcase = false;
+            
+            const countDisp = document.getElementById('countdown-display');
+            let count = 3;
+            cameraMode = 'intro_zoom';
+
+            if (countdownTimer) clearInterval(countdownTimer);
+            
+            countdownTimer = setInterval(() => {
+                if (count >= 0) {
+                    countDisp.innerText = count === 0 ? "GO!" : count;
+                    countDisp.classList.remove('active');
+                    void countDisp.offsetWidth; 
+                    countDisp.classList.add('active');
+                }
+
+                if (count === 1) cameraMode = 'start_low';
+
+                if (count < 0) {
+                    clearInterval(countdownTimer);
+                    countDisp.classList.remove('active');
+                    countDisp.innerText = "";
+                    raceActive = true;
+                    cameraMode = 'overview';
+                }
+                count--;
+            }, 1000);
+        }
+
+        function resetRace() {
+            if(podiumGroup) scene.remove(podiumGroup);
+            podiumCreated = false;
+            bunnies.forEach(b => {
+                b.progress = 0;
+                b.isFinished = false;
+                b.mesh.position.set(-15 + (bunnies.indexOf(b) * 6), 0, 0);
+                b.mesh.rotation.set(0, 0, 0);
+                scene.add(b.mesh);
+            });
+            winners = [];
+            raceActive = false;
+            isShowcase = true;
+            cameraMode = 'showcase';
+            document.getElementById('winner-banner').style.display = 'none';
+            document.getElementById('end-menu').style.display = 'none';
+            document.getElementById('start-menu').style.display = 'block';
+            document.getElementById('countdown-display').innerText = "";
+        }
+
+        function createTextLabel(text) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 512;
+            canvas.height = 128;
+            ctx.fillStyle = 'black';
+            ctx.fillRect(0,0,512,128);
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 80px Inter';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 64);
+            
+            const texture = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.MeshBasicMaterial({ map: texture });
+            const geo = new THREE.PlaneGeometry(6, 1.5);
+            return new THREE.Mesh(geo, mat);
+        }
+
+        function createPodium() {
+            if (podiumCreated) return;
+            podiumCreated = true;
+            podiumGroup = new THREE.Group();
+            podiumGroup.position.set(0, 0, finishLine + 60);
+
+            // Large Sleek Gray Backdrop
+            const backGeo = new THREE.PlaneGeometry(80, 40);
+            const backMat = new THREE.MeshPhongMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+            const backdrop = new THREE.Mesh(backGeo, backMat);
+            backdrop.position.set(0, 20, -10);
+            podiumGroup.add(backdrop);
+
+            // Clean White Floor for the stage
+            const floorGeo = new THREE.PlaneGeometry(80, 30);
+            const floorMat = new THREE.MeshPhongMaterial({ color: 0xffffff });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.set(0, 0.1, 5);
+            podiumGroup.add(floor);
+
+            const platformHeights = [9, 6, 4];
+            const platformColors = [0xd4af37, 0xaaaaaa, 0xcd7f32]; // Solid Metallic
+            const platformOffsets = [0, -12, 12];
+            
+            platformHeights.forEach((h, i) => {
+                // Fully Colored Pedestal
+                const boxGeo = new THREE.BoxGeometry(9, h, 9);
+                const boxMat = new THREE.MeshPhongMaterial({ color: platformColors[i], shininess: 50 });
+                const pedestal = new THREE.Mesh(boxGeo, boxMat);
+                pedestal.position.set(platformOffsets[i], h/2, 0);
+                pedestal.castShadow = true;
+                pedestal.receiveShadow = true;
+                podiumGroup.add(pedestal);
+
+                if (winners[i]) {
+                    const b = winners[i].mesh;
+                    podiumGroup.add(b);
+                    // Bunny Positioned Exactly on top
+                    b.position.set(platformOffsets[i], h, 0);
+                    b.rotation.y = Math.PI; 
+
+                    // Name Label on the front of the stand
+                    const nameLabel = createTextLabel(winners[i].color.toUpperCase());
+                    nameLabel.position.set(platformOffsets[i], h/2, 4.55);
+                    podiumGroup.add(nameLabel);
+                }
+            });
+
+            scene.add(podiumGroup);
+            cameraMode = 'podium';
+            
+            // Show result banner and Play Again button
+            document.getElementById('winner-text').innerText = winners[0].color + " WINS!";
+            document.getElementById('winner-banner').style.display = 'block';
+            document.getElementById('end-menu').style.display = 'block';
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            if (isShowcase) {
+                if (time - lastShowcaseTime > 3) {
+                    showcaseIndex = (showcaseIndex + 1) % bunnies.length;
+                    lastShowcaseTime = time;
+                    const label = document.getElementById('showcase-name');
+                    label.innerText = bunnies[showcaseIndex].color + " Bunny";
+                    label.classList.remove('visible');
+                    setTimeout(() => label.classList.add('visible'), 100);
+                }
+            }
+
+            bunnies.forEach((b, idx) => {
+                if (raceActive) {
+                    if (b.progress >= finishLine) {
+                        b.isFinished = true;
+                        if (!winners.includes(b)) {
+                            winners.push(b);
+                            // TRIGER PODIUM IMMEDIATELY AFTER TOP 3
+                            if (winners.length === 3) {
+                                raceActive = false;
+                                setTimeout(createPodium, 500);
+                            }
+                        }
+                    } else {
+                        if (Math.random() > 0.98) b.burst = Math.random() * 0.2;
+                        b.burst *= 0.94;
+                        b.progress += b.speedBase + b.burst + (Math.random() * 0.08);
+                        b.mesh.position.z = b.progress;
+                    }
+                }
+
+                if (b.isFinished) {
+                    // Stay still on podium or floor
+                    b.mesh.position.y = THREE.MathUtils.lerp(b.mesh.position.y, (podiumCreated ? b.mesh.position.y : 0), 0.1);
+                    b.mesh.rotation.x = THREE.MathUtils.lerp(b.mesh.rotation.x, 0, 0.1);
+                } else {
+                    const isFocus = isShowcase && idx === showcaseIndex;
+                    const hopSpeed = isFocus ? 12 : (raceActive ? 15 : 8);
+                    const hopHeight = isFocus ? 1.5 : (raceActive ? 2.0 : 1.0);
+                    
+                    b.hopTime += delta * hopSpeed;
+                    b.mesh.position.y = Math.abs(Math.sin(b.hopTime)) * hopHeight;
+                    b.mesh.rotation.x = Math.sin(b.hopTime) * 0.2;
+                }
+            });
+
+            if (raceActive && time - lastCameraChange > 4) {
+                const modes = ['tracking', 'lead_face', 'side_low', 'birdseye'];
+                cameraMode = modes[Math.floor(Math.random() * modes.length)];
+                lastCameraChange = time;
+            }
+
+            handleCamera(delta, time);
+            renderer.render(scene, camera);
+        }
+
+        function handleCamera(delta, time) {
+            let targetPos = new THREE.Vector3();
+            let targetLook = new THREE.Vector3();
+            const lead = bunnies.reduce((prev, curr) => (prev.progress > curr.progress) ? prev : curr);
+
+            switch(cameraMode) {
+                case 'showcase':
+                    const targetBunny = bunnies[showcaseIndex].mesh;
+                    targetPos.set(targetBunny.position.x + 8, 5, targetBunny.position.z + 10);
+                    targetLook.set(targetBunny.position.x, 2, targetBunny.position.z);
+                    break;
+                case 'intro_zoom':
+                    targetPos.set(0, 6, -25);
+                    targetLook.set(0, 2, 25);
+                    break;
+                case 'start_low':
+                    targetPos.set(-30, 4, 15);
+                    targetLook.set(0, 2, 25);
+                    break;
+                case 'overview':
+                    targetPos.set(0, 50, lead.mesh.position.z - 60);
+                    targetLook.set(0, 0, lead.mesh.position.z + 60);
+                    break;
+                case 'tracking':
+                    targetPos.set(45, 18, lead.mesh.position.z - 10);
+                    targetLook.set(0, 2, lead.mesh.position.z + 35);
+                    break;
+                case 'lead_face':
+                    targetPos.set(lead.mesh.position.x, 3, lead.mesh.position.z + 30);
+                    targetLook.set(lead.mesh.position.x, 2, lead.mesh.position.z);
+                    break;
+                case 'side_low':
+                    targetPos.set(-45, 8, lead.mesh.position.z);
+                    targetLook.set(0, 2, lead.mesh.position.z);
+                    break;
+                case 'birdseye':
+                    targetPos.set(0, 110, lead.mesh.position.z);
+                    targetLook.set(0, 0, lead.mesh.position.z + 2);
+                    break;
+                case 'podium':
+                    targetPos.set(0, 20, finishLine + 110);
+                    targetLook.set(0, 8, finishLine + 60);
+                    break;
+            }
+
+            camera.position.lerp(targetPos, isShowcase ? 0.05 : 0.04);
+            
+            if (this.currentLook) {
+                this.currentLook.lerp(targetLook, 0.05);
+                camera.lookAt(this.currentLook);
+            } else {
+                this.currentLook = targetLook.clone();
+                camera.lookAt(targetLook);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        init();
+    </script>
+</body>
+</html>
